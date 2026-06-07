@@ -1,0 +1,13 @@
+# Guix build artifacts
+/result
+/result-*
+.guix-profile
+.guix-profile-*
+
+# Guile compiled objects
+*.go
+
+# Editor / OS noise
+*~
+\#*\#
+.DS_Store
