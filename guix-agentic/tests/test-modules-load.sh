@@ -23,7 +23,8 @@ guix repl -L "$L" <<'EOF' | grep -q 'ALL-MODULES-OK' || fail "module load"
              (guix-agentic agents core)
              (guix-agentic capabilities memory backend)
              (guix-agentic capabilities memory markdown)
-             (guix-agentic capabilities memory episodic))
+             (guix-agentic capabilities memory episodic)
+             (guix-agentic capabilities structural))
 ;; spot-check the verified sandbox inversion: 'none renders no -N, 'open does;
 ;; and that with-memory unions the backend's rw share onto the agent's OWN
 ;; sandbox (the meet-bypass widening, ADR-0007) — meet could never add it.
@@ -32,7 +33,9 @@ guix repl -L "$L" <<'EOF' | grep -q 'ALL-MODULES-OK' || fail "module load"
        (a*  (with-memory a mb))
        (shr (sandbox-share (agent-sandbox a*)))
        (ae  (with-episodic a #:dir "/tmp/ep-test"))   ; Layer 2
-       (esh (sandbox-share (agent-sandbox ae))))
+       (esh (sandbox-share (agent-sandbox ae)))
+       (as  (with-structural a))                      ; Layer 1 (no share added)
+       (ssh (sandbox-share (agent-sandbox as))))
   (when (and (not (member "-N" (sandbox->guix-shell-args (sandbox))))
              (member "-N" (sandbox->guix-shell-args (sandbox (network 'open))))
              (eq? 'none (sandbox-network
@@ -45,7 +48,11 @@ guix repl -L "$L" <<'EOF' | grep -q 'ALL-MODULES-OK' || fail "module load"
              (member "/work" esh)                ; agent's own share preserved
              (= 2 (length (agent-skills ae)))    ; episodic adds recall + note
              (member "agent-memory"
-                     (map package-name (agent-extra-packages ae))))
+                     (map package-name (agent-extra-packages ae)))
+             (= 2 (length (agent-skills as)))    ; structural adds query + reindex
+             (member "structure-cli"
+                     (map package-name (agent-extra-packages as)))
+             (equal? ssh '("/work")))            ; L1 adds NO share (index in cwd)
     (display "ALL-MODULES-OK\n")))
 EOF
 ok "modules load; sandbox inversion + meet correct; with-memory widens share (ADR-0007)"
