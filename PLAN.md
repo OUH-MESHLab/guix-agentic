@@ -38,12 +38,37 @@ single `guix shell` command.
    filesystem-confined to the son's repo. Egress not enforced for this agent (FS sandbox is the boundary).
 4. **Pi packaging:** *own pi from-source* in guix-agentic — heavy (~hundreds of npm deps) → **follow-up #1**, not a blocker.
 5. **L2 scope:** *scaffold now, enforce later* (cooperative Guile filter day-one; nft/netns enforced as follow-up ADR).
+6. **Skill injection mechanism (decided 2026-06-07, post-verification):** *symlink-into-config-dir*, not
+   `--skill` flags. Skill packages accumulate store paths into the framework var `GUIX_AGENTIC_PI_SKILL_PATH`;
+   the launcher symlinks each into `$PI_CODING_AGENT_DIR/skills/`, which pi auto-discovers. Rationale:
+   profile-union composition (multiple skill packages merge cleanly via search-path) and backend-neutrality
+   (a future backend just maps the same dir into its own convention). `--skill <path>` is retained **only**
+   as a documented regression fallback if a pi version stops auto-loading the skills dir. ADR-0003.
 
 ### Reconciliation: "own from-source" + "validate today"
 The composition layer is decoupled from the pi build. Day-one the launcher execs the pi **already in
 the user's guix-home profile** (backend `launcher` unset → execs `pi` from `PATH`). The from-source
 `(guix-agentic packages pi)` proceeds in parallel and swaps in via a one-line backend change once it
 builds. Preserves today's validation without abandoning the from-source decision.
+
+### Verified against pi 0.78.1 source (2026-06-07)
+Read directly from `@earendil-works/pi-coding-agent` 0.78.1 (`dist/config.js`, `dist/core/resource-loader.js`,
+`dist/core/skills.js`, `dist/cli/args.js`):
+- **`PI_CODING_AGENT_DIR` — REAL.** `getAgentDir()` (config.js) returns it (default `~/.pi/agent`).
+  Var name is derived as `${APP_NAME.toUpperCase()}_CODING_AGENT_DIR`, so a rebranded backend would
+  change it — backend `config-dir-env` field is correct to keep this configurable.
+- **`SYSTEM.md` / `APPEND_SYSTEM.md` / `AGENTS.md` — REAL, exact, case-sensitive** (resource-loader.js).
+  Read **directly from the agent dir** (`$PI_CODING_AGENT_DIR/SYSTEM.md`, …), *not* a nested `.pi/`.
+  The launcher writing them flat into `CFGDIR` is correct. (The nested `.pi/` form is only the
+  *project-local* override, which the sandbox excludes by confining cwd.)
+- **`PI_SKILL_PATH` — DOES NOT EXIST.** Pi finds skills only via `$PI_CODING_AGENT_DIR/skills/*/SKILL.md`,
+  `./.pi/skills/`, or repeatable `--skill <path>`. **Consequence:** the accumulating search-path var is
+  the *framework's own* (`GUIX_AGENTIC_PI_SKILL_PATH`), consumed by the launcher, which symlinks each
+  skill into `CFGDIR/skills/` — pi never sees the var. (`--skill` flags are the documented fallback if
+  the symlink approach regresses.)
+- **Bonus real vars for sealed/test runs:** `PI_OFFLINE` (no startup network), `PI_SKIP_VERSION_CHECK`,
+  `PI_CODING_AGENT_SESSION_DIR`, `PI_PACKAGE_DIR`. The smoke test should set `PI_OFFLINE=1`
+  `PI_SKIP_VERSION_CHECK=1` so it passes in a no-network container.
 
 ---
 
@@ -70,7 +95,9 @@ guix-agentic/
     │   ├── 0000-template.md  README.md
     │   ├── 0001-pi-first-class-from-source.md
     │   ├── 0002-agent-composition-record.md
-    │   ├── 0003-agent-backend-indirection.md
+    │   ├── 0003-agent-backend-indirection.md  ; MUST record: pi exposes no skill env var → framework
+    │   │                                       ;   synthesizes the config dir; skills via symlink, --skill fallback
+
     │   ├── 0004-l1-sandbox-as-invocation-not-package.md
     │   └── 0005-l2-redaction-rules-as-scheme.md
     └── tests/
@@ -107,21 +134,24 @@ House style: `define-record-type*` per `/home/rafael/.dotfiles/entelequia/lib/re
 (define-record-type* <agent-backend> agent-backend* make-agent-backend agent-backend?
   (id backend-id) (launcher backend-launcher (default #f))   ; #f → exec from PATH
   (command backend-command (default "pi"))
-  (config-dir-env backend-config-dir-env (default "PI_CODING_AGENT_DIR"))
-  (skill-path-env backend-skill-path-env (default "PI_SKILL_PATH")))
+  (config-dir-env backend-config-dir-env (default "PI_CODING_AGENT_DIR"))   ; CONFIRMED (config.js getAgentDir)
+  (skill-path-env backend-skill-path-env (default "GUIX_AGENTIC_PI_SKILL_PATH"))) ; FRAMEWORK var (NOT pi-native);
+                                                                            ;   launcher reads it, symlinks into CFGDIR/skills/
 ```
 
 Builders: `agent->package` → `trivial-build-system` package emitting `bin/<name>` (launcher), with
 persona-fragment store paths baked via `#$(file-append <frag> "/share/pi/...")`; `agent->manifest-entries`
 → list for `packages->manifest`.
 
-Launcher algorithm (skills resolved at *runtime* from `PI_SKILL_PATH`; persona baked at build time):
+Launcher algorithm (skills resolved at *runtime* from the framework search-path var; persona baked at
+build time). Pi has **no** skill env var — skills reach pi solely by landing in `CFGDIR/skills/`, where
+`CFGDIR` *is* `PI_CODING_AGENT_DIR`:
 ```
 1 CFGDIR=$(mktemp -d); trap cleanup EXIT; mkdir CFGDIR/skills
 2 [ -n "$SYSTEM_FRAGMENT" ] && cp "$SYSTEM_FRAGMENT" CFGDIR/SYSTEM.md
 3 cat $APPEND_FRAGMENTS > CFGDIR/APPEND_SYSTEM.md
 4 cat $AGENTS_FRAGMENTS > CFGDIR/AGENTS.md
-5 for d in $PI_SKILL_PATH; for s in $d/*/; ln -sfn $s CFGDIR/skills/
+5 for d in $GUIX_AGENTIC_PI_SKILL_PATH; for s in $d/*/; ln -sfn $s CFGDIR/skills/  ; pi reads CFGDIR/skills/*/SKILL.md
 6 export PI_CODING_AGENT_DIR=CFGDIR
 7 if [ -n "$PI_SANDBOX_CMD" ]; then exec $PI_SANDBOX_CMD -- <command> "$@"; else exec <command> "$@"; fi
 ```
@@ -130,7 +160,9 @@ Launcher algorithm (skills resolved at *runtime* from `PI_SKILL_PATH`; persona b
 - `make-pi-skill` (adapted from `~/src/guix-systole/.../packages/claude-skills.scm`): installs
   `share/pi/skills/<name>/SKILL.md` (+ extra data); declares the accumulating search-path (proven in
   `/home/rafael/.dotfiles/entelequia/packages/cyrus-sasl-xoauth2.scm`):
-  `(native-search-paths (list (search-path-specification (variable "PI_SKILL_PATH") (files '("share/pi/skills")))))`.
+  `(native-search-paths (list (search-path-specification (variable "GUIX_AGENTIC_PI_SKILL_PATH") (files '("share/pi/skills")))))`.
+  **Note:** this var is the framework's accumulator, not a pi var — pi has none (verified §"Verified
+  against pi 0.78.1"). The launcher consumes it and symlinks each skill into `$PI_CODING_AGENT_DIR/skills/`.
 - `make-pi-fragment`: file-only `trivial-build-system` package installing one markdown at
   `share/pi/{system,append-system,agents-md}/<name>.md`.
 
@@ -236,7 +268,8 @@ point `pi-backend` `launcher` at it. ADR-0001. Re-run validation against owned b
 
 ## Verification
 - **Framework self-test (guix-agentic, no external deps):** `tests/test-modules-load.sh`; build
-  `tests/smoke-agent.scm` and run its launcher — confirms records/builders/sandbox compose.
+  `tests/smoke-agent.scm` and run its launcher — confirms records/builders/sandbox compose. Run with
+  `PI_OFFLINE=1 PI_SKIP_VERSION_CHECK=1` so it passes inside a no-network container.
 - **End-to-end (archimedes):** the validation command starts pi; confirm synthesized
   `PI_CODING_AGENT_DIR` holds `APPEND_SYSTEM.md` (owl persona) and `skills/{socratic-method,git-collaboration}`
   symlinks (inspect via a `pi -p` probe).
@@ -247,10 +280,12 @@ point `pi-backend` `launcher` at it. ADR-0001. Re-run validation against owned b
   through the emitted filter (guards `~s` cross-language escaping).
 
 ## Riskiest assumptions
-1. **pi config contract** — `PI_CODING_AGENT_DIR` controls SYSTEM/APPEND/AGENTS/skills and
-   `PI_SKILL_PATH` is real (else fall back to repeatable `--skill <path>`). Verify vs pi docs before
-   freezing launcher env names; prefer `APPEND_SYSTEM.md` over `SYSTEM.md` so a project-local `.pi/`
-   can't clobber the persona.
+1. **pi config contract** — ~~RESOLVED 2026-06-07~~ (see §"Verified against pi 0.78.1"). `PI_CODING_AGENT_DIR`
+   confirmed; `PI_SKILL_PATH` confirmed **non-existent** → framework owns `GUIX_AGENTIC_PI_SKILL_PATH`,
+   launcher symlinks into `CFGDIR/skills/`; `--skill` is the documented fallback. Prefer `APPEND_SYSTEM.md`
+   over `SYSTEM.md` so a project-local `.pi/` can't clobber the persona (still holds). Residual risk:
+   pi minor-version bumps could move the skills dir — pin the pi version the launcher targets and
+   re-run the smoke test on bump.
 2. **Cross-repo API stability** — archimedes now depends on guix-agentic's `#:export` surface; pin
    guix-agentic in archimedes's `channels-lock.scm` once published. During local dev, `-L` ordering
    must put both load paths on the search path.

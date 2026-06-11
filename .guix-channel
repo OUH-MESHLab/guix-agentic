@@ -1,6 +1,9 @@
 (channel
  (version 0)
- (directory "guix-agentic")
+ ;; Module root is the repository root: module (guix-agentic <sub> NAME) maps
+ ;; to guix-agentic/<sub>/NAME.scm, so `-L <repo>` (local dev) and channel
+ ;; consumption resolve identically.  (See ADR-0002.)
+ (directory ".")
  (dependencies
   (channel
    (name nonguix)
