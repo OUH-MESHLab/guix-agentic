@@ -14,21 +14,25 @@ ok()   { echo "ok: $*"; }
 
 echo "== 1. module load =="
 guix repl -L "$L" <<'EOF' | grep -q 'ALL-MODULES-OK' || fail "module load"
-(use-modules (guix-agentic guardrails sandbox)
+(use-modules (guix packages)
+             (guix-agentic guardrails sandbox)
              (guix-agentic packages personas)
              (guix-agentic packages skills)
              (guix-agentic packages extensions)
              (guix-agentic agents backends)
              (guix-agentic agents core)
              (guix-agentic capabilities memory backend)
-             (guix-agentic capabilities memory markdown))
+             (guix-agentic capabilities memory markdown)
+             (guix-agentic capabilities memory episodic))
 ;; spot-check the verified sandbox inversion: 'none renders no -N, 'open does;
 ;; and that with-memory unions the backend's rw share onto the agent's OWN
 ;; sandbox (the meet-bypass widening, ADR-0007) — meet could never add it.
 (let* ((mb  (make-markdown-memory-backend #:dir "/tmp/mem-test"))
        (a   (agent (name "t") (sandbox (sandbox (share '("/work"))))))
        (a*  (with-memory a mb))
-       (shr (sandbox-share (agent-sandbox a*))))
+       (shr (sandbox-share (agent-sandbox a*)))
+       (ae  (with-episodic a #:dir "/tmp/ep-test"))   ; Layer 2
+       (esh (sandbox-share (agent-sandbox ae))))
   (when (and (not (member "-N" (sandbox->guix-shell-args (sandbox))))
              (member "-N" (sandbox->guix-shell-args (sandbox (network 'open))))
              (eq? 'none (sandbox-network
@@ -36,7 +40,12 @@ guix repl -L "$L" <<'EOF' | grep -q 'ALL-MODULES-OK' || fail "module load"
              (member "/tmp/mem-test" shr)        ; memory dir folded in
              (member "/work" shr)                ; agent's own share preserved
              (= 0 (length (agent-skills a)))     ; a had none
-             (= 2 (length (agent-skills a*))))   ; mb adds recall + capture
+             (= 2 (length (agent-skills a*)))    ; mb adds recall + capture
+             (member "/tmp/ep-test" esh)         ; episodic dir folded in
+             (member "/work" esh)                ; agent's own share preserved
+             (= 2 (length (agent-skills ae)))    ; episodic adds recall + note
+             (member "agent-memory"
+                     (map package-name (agent-extra-packages ae))))
     (display "ALL-MODULES-OK\n")))
 EOF
 ok "modules load; sandbox inversion + meet correct; with-memory widens share (ADR-0007)"

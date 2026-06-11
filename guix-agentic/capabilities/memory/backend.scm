@@ -36,6 +36,7 @@
             memory-backend-tools
             memory-backend-shares
             memory-backend-exposes
+            agent-add-shares
             with-memory))
 
 (define-record-type* <memory-backend>
@@ -55,33 +56,35 @@
   ;; read-only paths to --expose into the L1 sandbox
   (exposes     memory-backend-exposes     (default '())))
 
+(define (agent-add-shares a shares exposes)
+  "Return A with SHARES (read-write) and EXPOSES (read-only) unioned onto A's
+OWN sandbox via functional update — NOT through `sandbox-meet`, which intersects
+rw shares (ADR-0004) and could never widen them.  Out-of-cwd memory stores rely
+on this.  If A has no sandbox (#f, unconfined) it is returned unchanged."
+  (let ((sb (agent-sandbox a)))
+    (if (sandbox? sb)
+        (agent
+         (inherit a)
+         (sandbox
+          (sandbox
+           (inherit sb)
+           (share (delete-duplicates (append shares (sandbox-share sb))))
+           (expose (delete-duplicates (append exposes (sandbox-expose sb)))))))
+        a)))
+
 (define (with-memory a mb)
   "Return a copy of agent A with memory backend MB composed in: MB's policy
 prepended to A's append-system fragments; its skills, extensions, and tools
 unioned into A; and its read-write `shares` / read-only `exposes` folded onto
-A's OWN sandbox.
-
-The sandbox step bypasses `sandbox-meet` deliberately: meet intersects rw shares
-(ADR-0004) and cannot widen them, but durable memory lives outside the agent's
-cwd and must be reachable.  If A has no sandbox (#f, unconfined) the shares are
-irrelevant and the sandbox is left untouched."
-  (let* ((sb (agent-sandbox a))
-         (sb* (if (sandbox? sb)
-                  (sandbox
-                   (inherit sb)
-                   (share (delete-duplicates
-                           (append (memory-backend-shares mb)
-                                   (sandbox-share sb))))
-                   (expose (delete-duplicates
-                            (append (memory-backend-exposes mb)
-                                    (sandbox-expose sb)))))
-                  sb))
-         (policy (memory-backend-policy mb)))
-    (agent
-     (inherit a)
-     (append-system (append (if policy (list policy) '())
-                            (agent-append-system a)))
-     (skills (append (memory-backend-skills mb) (agent-skills a)))
-     (extensions (append (memory-backend-extensions mb) (agent-extensions a)))
-     (extra-packages (append (memory-backend-tools mb) (agent-extra-packages a)))
-     (sandbox sb*))))
+A's OWN sandbox (see `agent-add-shares`)."
+  (let ((policy (memory-backend-policy mb)))
+    (agent-add-shares
+     (agent
+      (inherit a)
+      (append-system (append (if policy (list policy) '())
+                             (agent-append-system a)))
+      (skills (append (memory-backend-skills mb) (agent-skills a)))
+      (extensions (append (memory-backend-extensions mb) (agent-extensions a)))
+      (extra-packages (append (memory-backend-tools mb) (agent-extra-packages a))))
+     (memory-backend-shares mb)
+     (memory-backend-exposes mb))))
