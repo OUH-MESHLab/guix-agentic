@@ -37,6 +37,7 @@
             agent-extra-packages
             agent-settings
             agent-sandbox
+            agent-forward-ssh-agent?
             agent-egress
             agent->package
             agent->manifest-entries))
@@ -53,6 +54,7 @@
   (extra-packages   agent-extra-packages   (default '()))        ; tools on PATH / in container
   (settings         agent-settings         (default #f))         ; file-like -> $config-dir/settings.json (model/provider/etc.)
   (sandbox          agent-sandbox          (default (sandbox)))  ; <sandbox> | #f (#f => no container)
+  (forward-ssh-agent? agent-forward-ssh-agent? (default #f))     ; forward $SSH_AUTH_SOCK + known_hosts into the container (runtime)
   (egress           agent-egress           (default #f)))        ; #f | <egress> (L2, follow-up)
 
 ;;; --- launcher generation ---------------------------------------------------
@@ -72,6 +74,7 @@
          (extra-pkgs  (agent-extra-packages a))
          (settings    (agent-settings a))
          (sb          (agent-sandbox a))
+         (ssh?        (agent-forward-ssh-agent? a))
          (sb-args     (if sb (sandbox->guix-shell-args sb) '())))
     (package
       (name name)
@@ -111,6 +114,7 @@
                      (cfg-env   #$cfg-env)
                      (skill-env #$skill-env)
                      (ext-env   #$ext-env)
+                     (ssh?      #$ssh?)
                      (sb-args (list #$@sb-args)))
                 (mkdir-p bin)
                 (call-with-output-file script
@@ -203,7 +207,17 @@
                           (format port "  for d in $EXT_PATH; do IFS=\"$OLDIFS\"; if [ -d \"$d\" ]; then EXPOSES=\"$EXPOSES --expose=$d\"; fi; IFS=':'; done\n")
                           (format port "  IFS=\"$OLDIFS\"\n")
                           (format port "fi\n")
-                          (format port "exec guix shell ~a $PROFILE_ARG --share=\"$CFGDIR\" --preserve=\"^~a$\" --preserve='^TERM$' --preserve='^SSL_CERT' $EXPOSES -- \"$REAL_CMD\" \"$@\"\n"
+                          ;; Optional SSH-agent forwarding (git over SSH inside the
+                          ;; container).  The $SSH_AUTH_SOCK path is only known at
+                          ;; runtime, so resolve and --share it here; expose
+                          ;; ~/.ssh/known_hosts read-only so host-key checks pass.
+                          (format port "SSH_FWD=\"\"\n")
+                          (when ssh?
+                            (format port "if [ -n \"${SSH_AUTH_SOCK:-}\" ] && [ -S \"${SSH_AUTH_SOCK}\" ]; then\n")
+                            (format port "  SSH_FWD=\"--share=${SSH_AUTH_SOCK} --preserve=^SSH_AUTH_SOCK$\"\n")
+                            (format port "  if [ -f \"${HOME}/.ssh/known_hosts\" ]; then SSH_FWD=\"$SSH_FWD --expose=${HOME}/.ssh/known_hosts\"; fi\n")
+                            (format port "fi\n"))
+                          (format port "exec guix shell ~a $PROFILE_ARG --share=\"$CFGDIR\" --preserve=\"^~a$\" --preserve='^TERM$' --preserve='^SSL_CERT' $SSH_FWD $EXPOSES -- \"$REAL_CMD\" \"$@\"\n"
                                   (sh-list sb-args) cfg-env)))))
                 (chmod script #o755))))))
       (synopsis (string-append "Launcher for the " name " agent"))
