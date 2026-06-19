@@ -20,6 +20,7 @@
   #:use-module ((guix licenses) #:prefix license:)
   #:use-module (srfi srfi-1)
   #:use-module (ice-9 match)
+  #:use-module (gnu packages bash)                ; bash (provides bin/sh)
   #:use-module (guix-agentic agents backends)
   #:use-module (guix-agentic guardrails sandbox)
   #:export (agent
@@ -220,4 +221,9 @@ tools."
   (cons (agent->package a)
         (append (agent-skills a)
                 (agent-extensions a)
-                (agent-extra-packages a))))
+                (agent-extra-packages a)
+                ;; pi's bash tool spawns `sh`; inside an L1 container there is no
+                ;; host /bin/sh, so a shell must live in the agent's OWN profile
+                ;; (the launcher runs pi via `guix shell -C -p <this-profile>`).
+                ;; Without it every tool call dies with `spawn sh ENOENT`.
+                (if (agent-sandbox a) (list bash) '()))))
