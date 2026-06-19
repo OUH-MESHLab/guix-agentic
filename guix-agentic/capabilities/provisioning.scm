@@ -151,8 +151,9 @@ description: Clone a repo as a shared bare object store plus worktrees, ready fo
 # provision-project
 
 When asked to clone a project to work on it — especially when more than one agent
-may touch it — do NOT `git clone` into a single working tree.  Provision it as a
-bare object store plus worktrees:
+may touch it — RUN this command (do NOT `git clone` into a single tree, and do
+NOT reproduce its steps with raw `git clone --bare` / `git worktree`; call the
+CLI so there is one maintained code path):
 
     project-provision clone <url> [root-dir]
 
@@ -214,12 +215,17 @@ at `<root>/<name>`; commit, push, and rebase in it as usual.  Do not hand-edit
   (plain-file "project-provisioning.md" "\
 # Cloning a repo to work on it
 
-When you clone a repository in order to WORK on it, do NOT `git clone` into a
-single working tree.  Use the `provision-project` skill / `project-provision`
-CLI, which lays it out as a shared `.bare/` object store plus per-branch
-worktrees — the multi-agent-ready layout.  Give each parallel task its own
-worktree (`project-provision worktree <name>`).  A throwaway inspection clone
-(read a file and discard) may still use plain `git clone`.
+When you clone a repository in order to WORK on it, RUN the `project-provision`
+CLI verbatim:
+
+    project-provision clone <url> [root-dir]
+    project-provision worktree <name> [base-ref]   # one per parallel task
+
+Do NOT `git clone` into a single working tree, and do NOT hand-roll the layout
+with raw `git clone --bare` / `git worktree` commands — call `project-provision`
+so the `.bare/` + worktrees layout stays consistent and is the single code path
+that gets maintained.  A throwaway inspection clone (read one file, discard) may
+still use plain `git clone`.
 "))
 
 (define provisioning-fragment
