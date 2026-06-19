@@ -26,11 +26,13 @@
   #:use-module (gnu packages base)               ; coreutils
   #:use-module (gnu packages version-control)    ; git
   #:use-module (guix-agentic packages skills)
+  #:use-module (guix-agentic packages personas)  ; make-pi-fragment
   #:use-module (guix-agentic agents core)
   #:export (project-provision-cli
             provisioning-clone-skill
             provisioning-worktree-skill
             provisioning-skills
+            provisioning-fragment
             with-provisioning))
 
 ;;; --- the CLI ---------------------------------------------------------------
@@ -202,14 +204,41 @@ at `<root>/<name>`; commit, push, and rebase in it as usual.  Do not hand-edit
 (define provisioning-skills
   (list provisioning-clone-skill provisioning-worktree-skill))
 
+;;; --- always-in-context steer -----------------------------------------------
+;;; A skill description is a soft signal pi may or may not act on; for a firm
+;;; convention ("clone for work => bare + worktrees, not a plain git clone") an
+;;; append-system fragment keeps the rule in context so the capability is
+;;; actually adopted rather than ignored in favour of the model's git-clone prior.
+
+(define %steer
+  (plain-file "project-provisioning.md" "\
+# Cloning a repo to work on it
+
+When you clone a repository in order to WORK on it, do NOT `git clone` into a
+single working tree.  Use the `provision-project` skill / `project-provision`
+CLI, which lays it out as a shared `.bare/` object store plus per-branch
+worktrees — the multi-agent-ready layout.  Give each parallel task its own
+worktree (`project-provision worktree <name>`).  A throwaway inspection clone
+(read a file and discard) may still use plain `git clone`.
+"))
+
+(define provisioning-fragment
+  (make-pi-fragment
+   #:name "project-provisioning"
+   #:kind "append-system"
+   #:content %steer
+   #:synopsis "Prefer bare+worktrees provisioning over plain git clone for work"))
+
 ;;; --- composition -----------------------------------------------------------
 
 (define* (with-provisioning a #:key (tool project-provision-cli))
   "Return agent A with the project-provisioning layer composed in: the TOOL on
-PATH and the clone/worktree skills.  No sandbox share is added — provisioning
-works in cwd, which the agent's sandbox already maps (cloning uses the agent's
-own `network` posture)."
+PATH, the clone/worktree skills, and an append-system steer so the bare+worktrees
+convention is reliably adopted.  No sandbox share is added — provisioning works
+in cwd, which the agent's sandbox already maps (cloning uses the agent's own
+`network` posture)."
   (agent
    (inherit a)
+   (append-system (cons provisioning-fragment (agent-append-system a)))
    (skills (append provisioning-skills (agent-skills a)))
    (extra-packages (cons tool (agent-extra-packages a)))))
