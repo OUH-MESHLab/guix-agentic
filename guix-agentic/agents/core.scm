@@ -34,6 +34,7 @@
             agent-agents-md
             agent-skills
             agent-extensions
+            agent-mcp-config
             agent-extra-packages
             agent-settings
             agent-sandbox
@@ -51,6 +52,7 @@
   (agents-md        agent-agents-md        (default '()))        ; AGENTS.md fragments
   (skills           agent-skills           (default '()))        ; skill packages (search-path union)
   (extensions       agent-extensions       (default '()))        ; pi extension packages (search-path union)
+  (mcp-config       agent-mcp-config       (default #f))         ; file-like -> $config-dir/mcp.json (pi-mcp-extension servers)
   (extra-packages   agent-extra-packages   (default '()))        ; tools on PATH / in container
   (settings         agent-settings         (default #f))         ; file-like -> $config-dir/settings.json (model/provider/etc.)
   (sandbox          agent-sandbox          (default (sandbox)))  ; <sandbox> | #f (#f => no container)
@@ -73,6 +75,7 @@
          (agents-pkgs (agent-agents-md a))
          (extra-pkgs  (agent-extra-packages a))
          (settings    (agent-settings a))
+         (mcp-config  (agent-mcp-config a))
          (sb          (agent-sandbox a))
          (ssh?        (agent-forward-ssh-agent? a))
          (sb-args     (if sb (sandbox->guix-shell-args sb) '())))
@@ -101,6 +104,7 @@
                                         (file-append system-pkg "/share/pi/system")
                                         ""))
                      (settings-file #$(if settings settings ""))
+                     (mcp-config-file #$(if mcp-config mcp-config ""))
                      (append-dirs (list #$@(map (lambda (p)
                                                   (file-append p "/share/pi/append-system"))
                                                 append-pkgs)))
@@ -171,6 +175,12 @@
                     (format port "    for e in \"$d\"/*/; do\n")
                     (format port "      if [ -d \"$e\" ]; then ln -sfn \"${e%/}\" \"$CFGDIR/extensions/$(basename \"$e\")\"; fi\n")
                     (format port "    done\n  fi\n  IFS=':'\ndone\nIFS=\"$OLDIFS\"\n\n")
+
+                    ;; mcp.json (pi-mcp-extension reads $PI_CODING_AGENT_DIR/mcp.json
+                    ;; via our build-time patch) — declares the MCP servers.
+                    (format port "MCP_CONFIG=~a\n"
+                            (if (string=? mcp-config-file "") "''" (sh-squote mcp-config-file)))
+                    (format port "if [ -n \"$MCP_CONFIG\" ]; then cp \"$MCP_CONFIG\" \"$CFGDIR/mcp.json\"; fi\n\n")
 
                     (format port "export ~a=\"$CFGDIR\"\n\n" cfg-env)
 
