@@ -35,6 +35,7 @@
             agent-skills
             agent-extensions
             agent-mcp-config
+            agent-models-config
             agent-extra-packages
             agent-settings
             agent-sandbox
@@ -53,6 +54,9 @@
   (skills           agent-skills           (default '()))        ; skill packages (search-path union)
   (extensions       agent-extensions       (default '()))        ; pi extension packages (search-path union)
   (mcp-config       agent-mcp-config       (default #f))         ; file-like -> $config-dir/mcp.json (pi-mcp-extension servers)
+  (models-config    agent-models-config    (default #f))         ; file-like -> $config-dir/models.json (extends pi's BUILT-IN model
+                                                                 ; catalog, which is static per pi release and goes stale as new
+                                                                 ; models ship; upserted by id, built-ins kept)
   (extra-packages   agent-extra-packages   (default '()))        ; tools on PATH / in container
   (settings         agent-settings         (default #f))         ; file-like -> $config-dir/settings.json (model/provider/etc.)
   (sandbox          agent-sandbox          (default (sandbox)))  ; <sandbox> | #f (#f => no container)
@@ -76,6 +80,7 @@
          (extra-pkgs  (agent-extra-packages a))
          (settings    (agent-settings a))
          (mcp-config  (agent-mcp-config a))
+         (models-config (agent-models-config a))
          (sb          (agent-sandbox a))
          (ssh?        (agent-forward-ssh-agent? a))
          (sb-args     (if sb (sandbox->guix-shell-args sb) '())))
@@ -105,6 +110,7 @@
                                         ""))
                      (settings-file #$(if settings settings ""))
                      (mcp-config-file #$(if mcp-config mcp-config ""))
+                     (models-config-file #$(if models-config models-config ""))
                      (append-dirs (list #$@(map (lambda (p)
                                                   (file-append p "/share/pi/append-system"))
                                                 append-pkgs)))
@@ -181,6 +187,17 @@
                     (format port "MCP_CONFIG=~a\n"
                             (if (string=? mcp-config-file "") "''" (sh-squote mcp-config-file)))
                     (format port "if [ -n \"$MCP_CONFIG\" ]; then cp \"$MCP_CONFIG\" \"$CFGDIR/mcp.json\"; fi\n\n")
+
+                    ;; models.json — pi's built-in catalog is baked into the
+                    ;; release, so a `--model' pattern for anything newer than
+                    ;; the pinned pi silently FAILS TO RESOLVE and pi falls back
+                    ;; to another entry without erroring.  This file upserts
+                    ;; models by id into the built-in providers (built-ins are
+                    ;; kept), which is how a pinned agent reaches a model that
+                    ;; shipped after its pi did.
+                    (format port "MODELS_CONFIG=~a\n"
+                            (if (string=? models-config-file "") "''" (sh-squote models-config-file)))
+                    (format port "if [ -n \"$MODELS_CONFIG\" ]; then cp \"$MODELS_CONFIG\" \"$CFGDIR/models.json\"; fi\n")
 
                     (format port "export ~a=\"$CFGDIR\"\n\n" cfg-env)
 
