@@ -28,5 +28,6 @@ surface are contract changes and must be recorded as ADRs.
 - [0004 — L1 sandbox as invocation, not package](0004-l1-sandbox-as-invocation-not-package.md)
 - [0005 — pi extensions as packages on a search path](0005-pi-extensions-as-packages.md)
 - [0006 — Declarative agent settings.json](0006-declarative-agent-settings.md)
+- [0010 — pi from its npm bundle on Guix's node](0010-pi-from-npm-bundle.md)
 
 (0001 — pi first-class from-source — is reserved for follow-up #1.)

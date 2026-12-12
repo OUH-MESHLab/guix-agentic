@@ -23,6 +23,7 @@ guix repl -L "$L" <<'EOF' | grep -q 'ALL-MODULES-OK' || fail "module load / comp
              (guix-agentic packages personas)
              (guix-agentic packages skills)
              (guix-agentic packages extensions)
+             (guix-agentic packages pi)
              (guix-agentic agents backends)
              (guix-agentic agents core)
              (guix-agentic capabilities memory backend)
